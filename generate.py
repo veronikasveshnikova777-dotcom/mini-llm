@@ -4,8 +4,8 @@ import torch
 from llm import BASE, SimpleDecoderLM, load_tokenizer, max_seq_len
 
 @torch.inference_mode()
-def generate_text(model, tokenizer, prompt, max_new_tokens=100, temperature=.2,
-                  top_k=20, top_p=.95, repetition_penalty=1.0, stream=False):
+def generate_text(model, tokenizer, prompt, max_new_tokens=200, temperature=.4,
+                  top_k=40, top_p=.9, repetition_penalty=1.2, stream=False):
     if max_new_tokens<0 or not math.isfinite(temperature) or temperature<0 or top_k<0 or not 0<top_p<=1 or not math.isfinite(repetition_penalty) or repetition_penalty<1:
         raise ValueError('Invalid generation settings')
     device=next(model.parameters()).device
@@ -48,9 +48,9 @@ def generate_text(model, tokenizer, prompt, max_new_tokens=100, temperature=.2,
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('prompt'); p.add_argument('--tokens',type=int,default=100)
-    p.add_argument('--temperature',type=float,default=.3); p.add_argument('--top-k',type=int,default=40)
-    p.add_argument('--top-p',type=float,default=.95); p.add_argument('--repetition-penalty',type=float,default=1.1)
+    p.add_argument('prompt'); p.add_argument('--tokens',type=int,default=200)
+    p.add_argument('--temperature',type=float,default=.8); p.add_argument('--top-k',type=int,default=40)
+    p.add_argument('--top-p',type=float,default=.95); p.add_argument('--repetition-penalty',type=float,default=1.2)
     p.add_argument('--no-stream',action='store_true'); a=p.parse_args()
     tok=load_tokenizer(); device='cuda' if torch.cuda.is_available() else 'cpu'
     model=SimpleDecoderLM(tok.get_vocab_size()).to(device)

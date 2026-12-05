@@ -39,7 +39,7 @@ class NPC:
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--character',default='Гермиона')
-    p.add_argument('--tokens',type=int,default=60); p.add_argument('--temperature',type=float,default=.7)
+    p.add_argument('--tokens',type=int,default=100); p.add_argument('--temperature',type=float,default=.5)
     p.add_argument('question',nargs='?'); a=p.parse_args(); npc=NPC()
     def reply(q): print(npc.reply(a.character,q,a.tokens,a.temperature))
     if a.question: reply(a.question); return

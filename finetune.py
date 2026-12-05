@@ -29,7 +29,7 @@ def main():
     p.add_argument('--batch-size', type=int, default=16)
     p.add_argument('--accum', type=int, default=4)
     p.add_argument('--lr', type=float, default=5e-5)
-    p.add_argument('--patience', type=int, default=6)
+    p.add_argument('--patience', type=int, default=3)
     a = p.parse_args()
     if min(a.epochs,a.batch_size,a.accum,a.patience)<1 or not 0<a.lr<1: p.error('Invalid training settings')
     torch.manual_seed(42)
