@@ -28,14 +28,17 @@ Designed for experimentation on consumer GPUs, including the NVIDIA GTX 1650 (4 
 
 ## Requirements
 
-- Python 3.10+
-- PyTorch 2.4+ (CUDA-enabled build recommended for NVIDIA GPUs)
+- Python 3.10+ (Python 3.13 supported)
+- PyTorch 2.7+ (CUDA-enabled build recommended for NVIDIA GPUs)
+- NumPy 2.1+
 - A recent version of `tokenizers` supporting `DecodeStream` for streaming
 
-Install PyTorch using the instructions at https://pytorch.org/get-started/locally/ for your platform and CUDA environment, then install the tokenizer library:
+Create an isolated environment and install the dependencies:
 
 ```bash
-pip install -U tokenizers
+py -3.13 -m venv .venv
+.venv\Scripts\python -m pip install -U pip
+.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
 Check GPU availability:
