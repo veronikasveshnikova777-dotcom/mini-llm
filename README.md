@@ -29,7 +29,7 @@ Designed for experimentation on consumer GPUs, including the NVIDIA GTX 1650 (4 
 ## Requirements
 
 - Python 3.10+ (Python 3.13 supported)
-- PyTorch 2.7+ (CUDA-enabled build recommended for NVIDIA GPUs)
+- PyTorch 2.14.1 with CUDA 13.0 (the requirements install a CUDA-enabled build; CPU fallback is supported)
 - NumPy 2.1+
 - A recent version of `tokenizers` supporting `DecodeStream` for streaming
 
