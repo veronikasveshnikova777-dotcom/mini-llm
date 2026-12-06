@@ -1,7 +1,51 @@
 import argparse
+import base64
 import math
+import subprocess
+import sys
 import torch
 from llm import BASE, SimpleDecoderLM, load_tokenizer, max_seq_len
+
+def speak_windows(text):
+    if sys.platform != 'win32':
+        raise RuntimeError('Windows text-to-speech is only available on Windows')
+    script = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try {
+    $voices = @($synth.GetInstalledVoices() | Where-Object {
+        $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'ru-*'
+    })
+    if ($voices.Count -eq 0) { throw 'No installed Russian Windows speech voice was found.' }
+    if ($voices.Count -gt 1) {
+        $voice = $voices[1]
+    } else {
+        $voice = $voices[0]
+        [Console]::Error.WriteLine('Only one Russian voice is installed; using {0}.' -f $voice.VoiceInfo.Name)
+    }
+    $synth.SelectVoice($voice.VoiceInfo.Name)
+    $encoded = [Console]::In.ReadToEnd()
+    $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+    $synth.Speak($text)
+}
+finally {
+    $synth.Dispose()
+}
+"""
+    try:
+        result = subprocess.run(
+            ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+            input=base64.b64encode(text.encode('utf-8')).decode('ascii'),
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+        )
+    except FileNotFoundError as e:
+        raise RuntimeError('Windows PowerShell was not found') from e
+    if result.returncode:
+        detail = result.stderr.strip() or f'PowerShell exited with status {result.returncode}'
+        raise RuntimeError(f'Windows text-to-speech failed: {detail}')
+    if result.stderr.strip():
+        print(result.stderr.strip(), file=sys.stderr)
 
 @torch.inference_mode()
 def generate_text(model, tokenizer, prompt, max_new_tokens=200, temperature=.4,
@@ -51,12 +95,13 @@ def main():
     p.add_argument('prompt'); p.add_argument('--tokens',type=int,default=200)
     p.add_argument('--temperature',type=float,default=.8); p.add_argument('--top-k',type=int,default=40)
     p.add_argument('--top-p',type=float,default=.95); p.add_argument('--repetition-penalty',type=float,default=1.2)
-    p.add_argument('--no-stream',action='store_true'); a=p.parse_args()
+    p.add_argument('--no-stream',action='store_true'); p.add_argument('--speak',action='store_true',help='Speak the generated text with an installed Russian Windows voice'); a=p.parse_args()
     tok=load_tokenizer(); device='cuda' if torch.cuda.is_available() else 'cpu'
     model=SimpleDecoderLM(tok.get_vocab_size()).to(device)
     model.load_state_dict(torch.load(BASE/'model_weights.pt',map_location='cpu',weights_only=True)); model.eval()
     result=generate_text(model,tok,a.prompt,a.tokens,a.temperature,a.top_k,a.top_p,a.repetition_penalty,not a.no_stream)
     if a.no_stream: print(result)
     else: print()
+    if a.speak: speak_windows(result)
 
 if __name__=='__main__': main()

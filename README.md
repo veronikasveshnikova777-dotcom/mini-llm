@@ -90,9 +90,11 @@ Training reports mean token-level training and validation loss. The tokenizer is
 ```bash
 python generate.py "Once upon a time" --tokens 200
 python generate.py "Однажды в тихом лесу" --tokens 200 --temperature 0.7
+python generate.py "Однажды в тихом лесу" --tokens 200 --speak
 ```
 
 Use a prompt in a language represented in your training corpus. The model continues text rather than answering instructions like a chat assistant.
+On Windows, `--speak` reads the generated text aloud using the second installed Russian Windows speech voice when available. If only one Russian voice is installed, it uses that voice and prints a warning. Text output remains enabled.
 
 ```bash
 python generate.py "Однажды" --tokens 200 --top-k 40 --top-p 0.95 --repetition-penalty 1.0 --no-stream
@@ -106,6 +108,7 @@ python generate.py "Однажды" --tokens 200 --top-k 40 --top-p 0.95 --repet
 | `--top-p` | 0.95 | Nucleus sampling threshold; 1 disables filtering |
 | `--repetition-penalty` | 1.1 | Penalty for recent tokens; 1 disables it |
 | `--no-stream` | off | Print the complete decoded text at the end |
+| `--speak` | off | Read the result aloud using Windows Russian text-to-speech |
 
 ## Checkpoints and resuming
 
