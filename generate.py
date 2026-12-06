@@ -111,9 +111,9 @@ finally {
         self._stderr = self._process.stderr.read()
 
     def finish(self):
-        match = re.search(r'\.+(?:["”»)]*)\s*$', self._buffer)
-        if match:
-            self._chunks.put(self._buffer[:match.end()].strip())
+        final_chunk = self._buffer.strip()
+        if final_chunk:
+            self._chunks.put(final_chunk)
         self._buffer = ''
         self._chunks.put(None)
         self._writer.join()
@@ -126,8 +126,8 @@ finally {
             raise RuntimeError('Could not send generated text to Windows text-to-speech') from self._write_error
 
 @torch.inference_mode()
-def generate_text(model, tokenizer, prompt, max_new_tokens=200, temperature=.4,
-                  top_k=40, top_p=.9, repetition_penalty=1.2, stream=False, speech=None):
+def generate_text(model, tokenizer, prompt, max_new_tokens=250, temperature=.6,
+                  top_k=20, top_p=.9, repetition_penalty=1.2, stream=False, speech=True):
     if max_new_tokens<0 or not math.isfinite(temperature) or temperature<0 or top_k<0 or not 0<top_p<=1 or not math.isfinite(repetition_penalty) or repetition_penalty<1:
         raise ValueError('Invalid generation settings')
     device=next(model.parameters()).device

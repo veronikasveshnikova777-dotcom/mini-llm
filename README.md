@@ -95,7 +95,7 @@ python generate.py "Однажды в тихом лесу" --tokens 200 --speak
 
 Use a prompt in a language represented in your training corpus. The model continues text rather than answering instructions like a chat assistant.
 On Windows, `--speak` reads the generated text aloud with the Microsoft Pavel Russian voice. Pavel must be installed as a Windows speech voice; text output remains enabled.
-Speech is queued in period-terminated chunks as tokens are generated, so playback runs alongside generation and may continue after text generation finishes. `--no-stream` only suppresses token-by-token console output; speech still streams.
+Speech is queued in period-terminated chunks as tokens are generated, and the final remaining chunk is spoken when generation ends even if it has no period. Playback runs alongside generation and may continue after text generation finishes. `--no-stream` only suppresses token-by-token console output; speech still streams.
 
 ```bash
 python generate.py "Однажды" --tokens 200 --top-k 40 --top-p 0.95 --repetition-penalty 1.0 --no-stream
