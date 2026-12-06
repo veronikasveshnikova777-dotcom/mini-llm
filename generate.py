@@ -126,7 +126,7 @@ finally {
             raise RuntimeError('Could not send generated text to Windows text-to-speech') from self._write_error
 
 @torch.inference_mode()
-def generate_text(model, tokenizer, prompt, max_new_tokens=250, temperature=.6,
+def generate_text(model, tokenizer, prompt, max_new_tokens=550, temperature=.6,
                   top_k=20, top_p=.9, repetition_penalty=1.2, stream=False, speech=True):
     if max_new_tokens<0 or not math.isfinite(temperature) or temperature<0 or top_k<0 or not 0<top_p<=1 or not math.isfinite(repetition_penalty) or repetition_penalty<1:
         raise ValueError('Invalid generation settings')
