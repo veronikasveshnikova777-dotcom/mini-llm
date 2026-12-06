@@ -94,7 +94,7 @@ python generate.py "Однажды в тихом лесу" --tokens 200 --speak
 ```
 
 Use a prompt in a language represented in your training corpus. The model continues text rather than answering instructions like a chat assistant.
-On Windows, `--speak` reads the generated text aloud using the second installed Russian Windows speech voice when available. If only one Russian voice is installed, it uses that voice and prints a warning. Text output remains enabled.
+On Windows, `--speak` reads the generated text aloud with the Microsoft Pavel Russian voice. Pavel must be installed as a Windows speech voice; text output remains enabled.
 
 ```bash
 python generate.py "Однажды" --tokens 200 --top-k 40 --top-p 0.95 --repetition-penalty 1.0 --no-stream

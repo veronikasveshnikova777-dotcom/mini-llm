@@ -11,25 +11,45 @@ def speak_windows(text):
         raise RuntimeError('Windows text-to-speech is only available on Windows')
     script = r"""
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Speech
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$synthType = [Windows.Media.SpeechSynthesis.SpeechSynthesizer,Windows,ContentType=WindowsRuntime]
+$voice = $synthType::AllVoices | Where-Object {
+    $_.DisplayName -eq 'Microsoft Pavel' -and $_.Language -like 'ru-*'
+} | Select-Object -First 1
+if (-not $voice) { throw 'The Microsoft Pavel Russian Windows voice is not installed.' }
+$synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
+$stream = $null
+$reader = $null
+$memory = $null
+$player = $null
 try {
-    $voices = @($synth.GetInstalledVoices() | Where-Object {
-        $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'ru-*'
-    })
-    if ($voices.Count -eq 0) { throw 'No installed Russian Windows speech voice was found.' }
-    if ($voices.Count -gt 1) {
-        $voice = $voices[1]
-    } else {
-        $voice = $voices[0]
-        [Console]::Error.WriteLine('Only one Russian voice is installed; using {0}.' -f $voice.VoiceInfo.Name)
-    }
-    $synth.SelectVoice($voice.VoiceInfo.Name)
+    $synth.Voice = $voice
     $encoded = [Console]::In.ReadToEnd()
     $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
-    $synth.Speak($text)
+    $streamType = [Windows.Media.SpeechSynthesis.SpeechSynthesisStream,Windows,ContentType=WindowsRuntime]
+    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
+        $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and
+        $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    if (-not $asTask) { throw 'Windows Runtime async support is unavailable.' }
+    $operation = $synth.SynthesizeTextToStreamAsync($text)
+    $task = $asTask.MakeGenericMethod($streamType).Invoke($null,@($operation))
+    $stream = $task.GetAwaiter().GetResult()
+    $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
+    $loadTask = $asTask.MakeGenericMethod([uint32]).Invoke($null,@($reader.LoadAsync([uint32]$stream.Size)))
+    $null = $loadTask.GetAwaiter().GetResult()
+    $bytes = New-Object byte[] ([int]$stream.Size)
+    $reader.ReadBytes($bytes)
+    $memory = New-Object System.IO.MemoryStream(,$bytes)
+    $player = New-Object System.Media.SoundPlayer($memory)
+    $player.PlaySync()
 }
 finally {
+    if ($player) { $player.Dispose() }
+    if ($memory) { $memory.Dispose() }
+    if ($reader) { $reader.Dispose() }
+    if ($stream) { $stream.Dispose() }
     $synth.Dispose()
 }
 """
@@ -95,7 +115,7 @@ def main():
     p.add_argument('prompt'); p.add_argument('--tokens',type=int,default=200)
     p.add_argument('--temperature',type=float,default=.8); p.add_argument('--top-k',type=int,default=40)
     p.add_argument('--top-p',type=float,default=.95); p.add_argument('--repetition-penalty',type=float,default=1.2)
-    p.add_argument('--no-stream',action='store_true'); p.add_argument('--speak',action='store_true',help='Speak the generated text with an installed Russian Windows voice'); a=p.parse_args()
+    p.add_argument('--no-stream',action='store_true'); p.add_argument('--speak',action='store_true',help='Speak the generated text with the Microsoft Pavel Russian Windows voice'); a=p.parse_args()
     tok=load_tokenizer(); device='cuda' if torch.cuda.is_available() else 'cpu'
     model=SimpleDecoderLM(tok.get_vocab_size()).to(device)
     model.load_state_dict(torch.load(BASE/'model_weights.pt',map_location='cpu',weights_only=True)); model.eval()
