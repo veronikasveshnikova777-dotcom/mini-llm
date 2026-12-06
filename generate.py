@@ -1,15 +1,19 @@
 import argparse
 import base64
 import math
+import queue
+import re
 import subprocess
 import sys
+import threading
 import torch
 from llm import BASE, SimpleDecoderLM, load_tokenizer, max_seq_len
 
-def speak_windows(text):
-    if sys.platform != 'win32':
-        raise RuntimeError('Windows text-to-speech is only available on Windows')
-    script = r"""
+class WindowsSpeechStream:
+    def __init__(self):
+        if sys.platform != 'win32':
+            raise RuntimeError('Windows text-to-speech is only available on Windows')
+        script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $synthType = [Windows.Media.SpeechSynthesis.SpeechSynthesizer,Windows,ContentType=WindowsRuntime]
@@ -18,58 +22,116 @@ $voice = $synthType::AllVoices | Where-Object {
 } | Select-Object -First 1
 if (-not $voice) { throw 'The Microsoft Pavel Russian Windows voice is not installed.' }
 $synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
-$stream = $null
-$reader = $null
-$memory = $null
-$player = $null
+$streamType = [Windows.Media.SpeechSynthesis.SpeechSynthesisStream,Windows,ContentType=WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
+    $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+} | Select-Object -First 1
+if (-not $asTask) { throw 'Windows Runtime async support is unavailable.' }
+$synth.Voice = $voice
 try {
-    $synth.Voice = $voice
-    $encoded = [Console]::In.ReadToEnd()
-    $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
-    $streamType = [Windows.Media.SpeechSynthesis.SpeechSynthesisStream,Windows,ContentType=WindowsRuntime]
-    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
-        $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and
-        $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-    } | Select-Object -First 1
-    if (-not $asTask) { throw 'Windows Runtime async support is unavailable.' }
-    $operation = $synth.SynthesizeTextToStreamAsync($text)
-    $task = $asTask.MakeGenericMethod($streamType).Invoke($null,@($operation))
-    $stream = $task.GetAwaiter().GetResult()
-    $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
-    $loadTask = $asTask.MakeGenericMethod([uint32]).Invoke($null,@($reader.LoadAsync([uint32]$stream.Size)))
-    $null = $loadTask.GetAwaiter().GetResult()
-    $bytes = New-Object byte[] ([int]$stream.Size)
-    $reader.ReadBytes($bytes)
-    $memory = New-Object System.IO.MemoryStream(,$bytes)
-    $player = New-Object System.Media.SoundPlayer($memory)
-    $player.PlaySync()
+    $encoded = [Console]::In.ReadLine()
+    while ($null -ne $encoded) {
+        $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+        $stream = $null
+        $reader = $null
+        $memory = $null
+        $player = $null
+        try {
+            $operation = $synth.SynthesizeTextToStreamAsync($text)
+            $task = $asTask.MakeGenericMethod($streamType).Invoke($null,@($operation))
+            $stream = $task.GetAwaiter().GetResult()
+            $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
+            $loadTask = $asTask.MakeGenericMethod([uint32]).Invoke($null,@($reader.LoadAsync([uint32]$stream.Size)))
+            $null = $loadTask.GetAwaiter().GetResult()
+            $bytes = New-Object byte[] ([int]$stream.Size)
+            $reader.ReadBytes($bytes)
+            $memory = New-Object System.IO.MemoryStream(,$bytes)
+            $player = New-Object System.Media.SoundPlayer($memory)
+            $player.PlaySync()
+        }
+        finally {
+            if ($player) { $player.Dispose() }
+            if ($memory) { $memory.Dispose() }
+            if ($reader) { $reader.Dispose() }
+            if ($stream) { $stream.Dispose() }
+        }
+        $encoded = [Console]::In.ReadLine()
+    }
 }
 finally {
-    if ($player) { $player.Dispose() }
-    if ($memory) { $memory.Dispose() }
-    if ($reader) { $reader.Dispose() }
-    if ($stream) { $stream.Dispose() }
     $synth.Dispose()
 }
 """
-    try:
-        result = subprocess.run(
+        self._process = subprocess.Popen(
             ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-            input=base64.b64encode(text.encode('utf-8')).decode('ascii'),
-            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            text=True, encoding='utf-8', errors='replace',
         )
-    except FileNotFoundError as e:
-        raise RuntimeError('Windows PowerShell was not found') from e
-    if result.returncode:
-        detail = result.stderr.strip() or f'PowerShell exited with status {result.returncode}'
-        raise RuntimeError(f'Windows text-to-speech failed: {detail}')
-    if result.stderr.strip():
-        print(result.stderr.strip(), file=sys.stderr)
+        self._chunks = queue.Queue()
+        self._buffer = ''
+        self._write_error = None
+        self._stderr = ''
+        self._writer = threading.Thread(target=self._write_chunks)
+        self._stderr_reader = threading.Thread(target=self._read_stderr)
+        self._writer.start()
+        self._stderr_reader.start()
+
+    def feed(self, text):
+        self._buffer += text
+        while True:
+            match = re.search(r'[.!?…](?:["”»)]*)\s+|\r?\n+', self._buffer)
+            if match:
+                end = match.end()
+            elif len(self._buffer) >= 120:
+                end = self._buffer.rfind(' ', 0, 120)
+                if end <= 0:
+                    end = 120
+            else:
+                break
+            chunk, self._buffer = self._buffer[:end].strip(), self._buffer[end:].lstrip()
+            if chunk:
+                self._chunks.put(chunk)
+
+    def _write_chunks(self):
+        try:
+            while True:
+                text = self._chunks.get()
+                if text is None:
+                    break
+                encoded = base64.b64encode(text.encode('utf-8')).decode('ascii')
+                self._process.stdin.write(encoded + '\n')
+                self._process.stdin.flush()
+        except OSError as e:
+            self._write_error = e
+        finally:
+            try:
+                self._process.stdin.close()
+            except OSError as e:
+                if self._write_error is None:
+                    self._write_error = e
+
+    def _read_stderr(self):
+        self._stderr = self._process.stderr.read()
+
+    def finish(self):
+        if self._buffer.strip():
+            self._chunks.put(self._buffer.strip())
+            self._buffer = ''
+        self._chunks.put(None)
+        self._writer.join()
+        returncode = self._process.wait()
+        self._stderr_reader.join()
+        if returncode:
+            detail = self._stderr.strip() or f'PowerShell exited with status {returncode}'
+            raise RuntimeError(f'Windows text-to-speech failed: {detail}')
+        if self._write_error:
+            raise RuntimeError('Could not send generated text to Windows text-to-speech') from self._write_error
 
 @torch.inference_mode()
 def generate_text(model, tokenizer, prompt, max_new_tokens=200, temperature=.4,
-                  top_k=40, top_p=.9, repetition_penalty=1.2, stream=False):
+                  top_k=40, top_p=.9, repetition_penalty=1.2, stream=False, speech=None):
     if max_new_tokens<0 or not math.isfinite(temperature) or temperature<0 or top_k<0 or not 0<top_p<=1 or not math.isfinite(repetition_penalty) or repetition_penalty<1:
         raise ValueError('Invalid generation settings')
     device=next(model.parameters()).device
@@ -77,12 +139,14 @@ def generate_text(model, tokenizer, prompt, max_new_tokens=200, temperature=.4,
     ids=[bos]+tokenizer.encode(prompt).ids
     blocked=[tokenizer.token_to_id(t) for t in ('[PAD]','[UNK]','[BOS]')]
     # DecodeStream handles byte fragments and whitespace without adding spaces.
-    if stream:
+    if stream or speech:
         from tokenizers.decoders import DecodeStream
         decoder=DecodeStream(skip_special_tokens=True)
         for token in ids:
             part=decoder.step(tokenizer,token)
-            if part: print(part,end='',flush=True)
+            if part:
+                if stream: print(part,end='',flush=True)
+                if speech: speech.feed(part)
     for _ in range(max_new_tokens):
         x=torch.tensor([ids[-max_seq_len:]],device=device)
         logits=model(x,last_only=True)[0,-1].float()
@@ -105,9 +169,11 @@ def generate_text(model, tokenizer, prompt, max_new_tokens=200, temperature=.4,
             token=int(torch.multinomial(logits.softmax(-1),1))
         if token==eos: break
         ids.append(token)
-        if stream:
+        if stream or speech:
             part=decoder.step(tokenizer,token)
-            if part: print(part,end='',flush=True)
+            if part:
+                if stream: print(part,end='',flush=True)
+                if speech: speech.feed(part)
     return tokenizer.decode(ids)
 
 def main():
@@ -119,9 +185,12 @@ def main():
     tok=load_tokenizer(); device='cuda' if torch.cuda.is_available() else 'cpu'
     model=SimpleDecoderLM(tok.get_vocab_size()).to(device)
     model.load_state_dict(torch.load(BASE/'model_weights.pt',map_location='cpu',weights_only=True)); model.eval()
-    result=generate_text(model,tok,a.prompt,a.tokens,a.temperature,a.top_k,a.top_p,a.repetition_penalty,not a.no_stream)
+    speaker=WindowsSpeechStream() if a.speak else None
+    try:
+        result=generate_text(model,tok,a.prompt,a.tokens,a.temperature,a.top_k,a.top_p,a.repetition_penalty,not a.no_stream,speaker)
+    finally:
+        if speaker: speaker.finish()
     if a.no_stream: print(result)
     else: print()
-    if a.speak: speak_windows(result)
 
 if __name__=='__main__': main()
