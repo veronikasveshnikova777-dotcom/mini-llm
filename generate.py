@@ -81,15 +81,10 @@ finally {
     def feed(self, text):
         self._buffer += text
         while True:
-            match = re.search(r'[.!?…](?:["”»)]*)\s+|\r?\n+', self._buffer)
-            if match:
-                end = match.end()
-            elif len(self._buffer) >= 120:
-                end = self._buffer.rfind(' ', 0, 120)
-                if end <= 0:
-                    end = 120
-            else:
+            match = re.search(r'\.+(?:["”»)]*)\s+', self._buffer)
+            if not match:
                 break
+            end = match.end()
             chunk, self._buffer = self._buffer[:end].strip(), self._buffer[end:].lstrip()
             if chunk:
                 self._chunks.put(chunk)
@@ -116,9 +111,10 @@ finally {
         self._stderr = self._process.stderr.read()
 
     def finish(self):
-        if self._buffer.strip():
-            self._chunks.put(self._buffer.strip())
-            self._buffer = ''
+        match = re.search(r'\.+(?:["”»)]*)\s*$', self._buffer)
+        if match:
+            self._chunks.put(self._buffer[:match.end()].strip())
+        self._buffer = ''
         self._chunks.put(None)
         self._writer.join()
         returncode = self._process.wait()
